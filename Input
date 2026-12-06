@@ -1,0 +1,102 @@
+const modifier = (text) => {
+  if (typeof text !== "string") text = "";
+  try {
+    const cfgCard = getOrCreateConfig();
+    if (!cfgCard) return { text };
+    const cfg = parseConfig(cfgCard);
+    syncExactMins(cfg);
+
+    const sleepMatch = text.match(/\/sleep\b/i);
+    const timeMatch = text.match(/\/time\s+([^\n".!?]+)/i);
+    const advMatch = text.match(
+      /\/advance\s+(\d+)\s*(y|yr|yrs|year|years|w|week|weeks|d|day|days|h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/i
+    );
+
+    if (sleepMatch) {
+      const oldDay = cfg.day;
+      const prevMins = cfg.timeMins;
+      const wakeMins = cfg.wakeMins;
+      const addDays = (cfg.autoDays && prevMins >= wakeMins) ? 1 : 0;
+      cfg.timeMins = wakeMins;
+      saveTimeState(cfgCard, cfg);
+      applyDayAndYearRollover(cfgCard, cfg, addDays);
+      if (typeof state === "object" && state) {
+        state.tbCmdHandled = true;
+        state.tbSkipKind = "short";
+        state.tbSkipRecapLabel = "overnight";
+        state.tbSkipOldDay = oldDay;
+        state.tbSkipNewDay = cfg.day;
+        state.tbMsg = cfg.timePopup ? formatPopup(cfg, "🌙") : "";
+        if (state.tbMsg) state.message = state.tbMsg;
+      }
+      const wakeLabel = getPhaseFromMins(wakeMins).toLowerCase();
+      return { text: `\nYou sleep until ${wakeLabel}.\n` };
+    }
+
+    if (timeMatch) {
+      const newMins = parseTimeToMins(timeMatch[1].trim());
+      if (newMins !== null) {
+        cfg.timeMins = newMins;
+        saveTimeState(cfgCard, cfg);
+      }
+      if (typeof state === "object" && state) {
+        state.tbCmdHandled = true;
+        state.tbSkipKind = "";
+        state.tbSkipRecapLabel = "";
+        state.tbSkipOldDay = cfg.day;
+        state.tbSkipNewDay = cfg.day;
+        state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
+        if (state.tbMsg) state.message = state.tbMsg;
+      }
+      return { text: "\nYou pause for a quiet moment before continuing.\n" };
+    }
+
+    if (advMatch) {
+      const oldDay = cfg.day;
+      const amt = Math.max(1, parseInt(advMatch[1], 10) || 1);
+      const u = advMatch[2].toLowerCase();
+      let addDays = 0;
+
+      if (u.startsWith("y")) {
+        addDays = amt * cfg.dpy;
+      } else if (u.startsWith("w")) {
+        addDays = amt * 7;
+      } else if (u.startsWith("d")) {
+        addDays = amt;
+      } else {
+        const deltaMins = (u.startsWith("h")) ? amt * 60 : amt;
+        const total = cfg.timeMins + deltaMins;
+        addDays = Math.floor(total / 1440);
+        cfg.timeMins = total % 1440;
+        saveTimeState(cfgCard, cfg);
+      }
+
+      if (cfg.autoDays && addDays > 0) {
+        applyDayAndYearRollover(cfgCard, cfg, addDays);
+      }
+
+      let skipKind = "";
+      if (u.startsWith("y") || u.startsWith("w") || u.startsWith("d") || addDays >= 1) {
+        skipKind = "days";
+      } else {
+        const dMins = u.startsWith("h") ? amt * 60 : amt;
+        if (dMins >= 240) skipKind = "short";
+      }
+
+      if (typeof state === "object" && state) {
+        state.tbCmdHandled = true;
+        state.tbSkipKind = skipKind;
+        state.tbSkipRecapLabel = skipKind ? `${amt} ${advMatch[2]}` : "";
+        state.tbSkipOldDay = oldDay;
+        state.tbSkipNewDay = cfg.day;
+        state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
+        if (state.tbMsg) state.message = state.tbMsg;
+      }
+      return { text: `\nTime passes (${amt} ${advMatch[2]} later).\n` };
+    }
+  } catch (e) {
+    // Fail silently
+  }
+  return { text };
+};
+modifier(text);
