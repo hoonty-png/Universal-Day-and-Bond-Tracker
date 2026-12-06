@@ -1,0 +1,74 @@
+const modifier = (text) => {
+  if (typeof text !== "string") text = "";
+  try {
+    const cfgCard = getOrCreateConfig();
+    if (!cfgCard) return { text };
+    const cfg = parseConfig(cfgCard);
+    if (!cfg.autoStats) return { text };
+
+    const safeHist = Array.isArray(history) ? history : [];
+    const lastInput = safeHist.length
+      ? ((safeHist[safeHist.length - 1] && safeHist[safeHist.length - 1].text) || "")
+      : "";
+    const sentences = (lastInput + "\n" + text)
+      .split(/[.!?\n]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    const playfulRx = /\b(playful|playfully|teasing|teased|tease|joked|joke|banter|amused|chuckle|chuckled|grin|grinned|smirk|smirked|lightly)\b/;
+    const sarcasticRx = /\b(sarcastic|sarcastically|sarcasm|mocking|mockingly|mocked|scoff|scoffed|snort|snorted|dryly|dry laugh|rolled (?:his|her|their) eyes|ironic)\b/;
+    const negRx = /\b(not|never|no|refuse|refused|cannot|can't|won't|will not|hardly|scarcely)\b/;
+
+    const rules = [
+      { stat: "Hostility", rx: /\b(hate|hatred|snarl|snarled|venom|cursed|cruel|cruelty|despise|contempt|threaten|threatened|spat)\b/, delta: 1, blockPlayful: true },
+      { stat: "Grudge", rx: /\b(betray|betrayed|betrayal|traitor|never forgive|refuse to forgive|resent|resentment|old wound)\b/, delta: 1, blockPlayful: true },
+      { stat: "Tension", rx: /\b(glare|glared|met (?:his|her|their) gaze|sharp silence|held (?:his|her|their) breath|pulse quickened|standing too close)\b/, delta: 1 },
+      { stat: "Trust", rx: /\b(told the truth|honestly|protect|protected|shielded|kept (?:his|her|their) promise|trusted|trust you)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
+      { stat: "Respect", rx: /\b(defied|steel spine|unflinching|admired|earned respect|stood (?:your|his|her) ground|nerve)\b/, delta: 1, blockNeg: true },
+      { stat: "Familiarity", rx: /\b(out of habit|familiar routine|quietly beside|remembered how|banter|playful|playfully)\b/, delta: 1 },
+      { stat: "Yearning", rx: /\b(ached|longing|lingered|yearn|yearned|stared too long|brushed against|desired)\b/, delta: 1, blockSarcasm: true },
+      { stat: "Affection", rx: /\b(gently|warmly|softly|gentle touch|tenderly|comforted|fondness|affection)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
+      { stat: "Devotion", rx: /\b(chose you|stay with you|swore a vow|devoted|sacrificed|above all else)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
+      { stat: "Backbone", rx: /\b(refused|insisted|stood firm|held (?:his|her|their) ground|said no|would not yield)\b/, delta: 1 },
+      { stat: "Backbone", rx: /\b(obeyed|yielded|submitted|begged|pleaded|caved in)\b/, delta: -1 }
+    ];
+
+    for (const ch of cfg.chars) {
+      if (!isCharInRecentTurns(ch, 1, text)) continue;
+      const npcCard = getOrCreateNpcBondCard(ch);
+      if (!npcCard) continue;
+      const st = readNpcStats(npcCard);
+      const changedThisTurn = {};
+
+      for (const sent of sentences) {
+        const isPlayful = playfulRx.test(sent);
+        const isSarcastic = sarcasticRx.test(sent);
+        const hasNeg = negRx.test(sent);
+
+        for (const r of rules) {
+          if (changedThisTurn[r.stat]) continue;
+          if (!isStatActive(cfg, st, r.stat)) continue;
+          if (r.blockPlayful && isPlayful) continue;
+          if (r.blockSarcasm && isSarcastic) continue;
+          if (r.blockNeg && hasNeg) continue;
+
+          if (r.rx.test(sent)) {
+            st[r.stat] = Math.min(100, Math.max(0, st[r.stat] + r.delta));
+            writeNpcStat(npcCard, r.stat, st[r.stat]);
+            changedThisTurn[r.stat] = true;
+          }
+        }
+
+        if (isSarcastic && !changedThisTurn.Tension && isStatActive(cfg, st, "Tension")) {
+          st.Tension = Math.min(100, st.Tension + 1);
+          writeNpcStat(npcCard, "Tension", st.Tension);
+          changedThisTurn.Tension = true;
+        }
+      }
+    }
+  } catch (e) {
+    // Fail silently
+  }
+  return { text };
+};
+modifier(text);
