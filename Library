@@ -1,0 +1,593 @@
+const BOND_CONFIG_KEY = "bond_config_settings";
+const EVENT_CAL_KEY = "bond_event_calendar";
+
+const DEFAULT_BOND_CONFIG = `=== TIME & CALENDAR ===
+Day: 1
+Time: 8:00 AM
+Wake Time: 7:00 AM
+Track Time: ON
+Time Style: Clock
+Clock Format: 12h
+Minutes Per Turn: 2
+Time Popup: ON
+Skip Recap: OFF
+Auto-Count Days: ON
+Track Season: OFF
+Track Year: OFF
+Year: 1000
+Era: B.C.
+Era Lock: OFF
+Days Per Year: 365
+Track Events: OFF
+
+=== BOND STATS (ON/OFF) ===
+Auto-Track Stats: ON
+Recent Turns: 3
+Hostility: ON
+Grudge: ON
+Tension: ON
+Trust: ON
+Respect: ON
+Familiarity: ON
+Yearning: OFF
+Affection: OFF
+Devotion: OFF
+Backbone: ON
+
+=== CHARACTERS TO TRACK ===
+(Name (Alias1, Alias2) | Day Met: 1)`;
+
+const BOND_CONFIG_GUIDE = `=== COMMANDS (Type in Play Bar) ===
+• /time 8:30 PM (or /time 20:30 or /time pre-dawn) — Sets exact time or phase.
+• /advance 30 mins | 8 hours | 3 days | 2 weeks | 1 year — Jumps ahead, updates Day/Year, & catches missed events.
+• /sleep — Wakes at your Wake Time ("7:00 AM" in Clock mode, or "Morning"/"Dawn" in Phase mode) & adds +1 Day unless past midnight.
+(Tip: To edit time silently without spending a turn, change "Time:" directly in Entry.)
+
+=== AVAILABLE TIME PHASES ===
+• Late Night (12:00–2:59 AM) | Pre-Dawn (3:00–4:59 AM) | Dawn (5:00–6:59 AM)
+• Morning (7:00–11:29 AM) | Midday (11:30 AM–1:29 PM) | Afternoon (1:30–4:59 PM)
+• Dusk (5:00–6:59 PM) | Evening (7:00–8:59 PM) | Night (9:00–11:59 PM)
+(Shortcuts also work: midnight, predawn, noon)
+
+=== TIME & CALENDAR SETTINGS ===
+• Wake Time: Alarm clock for /sleep (accepts clock times like 6:00 AM, or any phase like Dawn / Morning).
+• Track Time (ON/OFF): Shows/hides time. Minutes Per Turn ticks only on real new turns (never on Retry!).
+• Time Popup (ON/OFF): Shows/hides the time banner pop-up on ticks & commands.
+• Time Style (Clock / Phase): Clock = "8:00 AM (Morning)"; Phase = "Morning" only (still tracks minutes quietly).
+• Clock Format (12h / 24h): AM/PM vs 00:00–23:59.
+• Skip Recap (OFF / Days / All): OFF = prose only; Days = 1-line header + summary on 1+ day skips; All = also prints transition header on /sleep & 4+ hour hops.
+• Day & Auto-Count Days: Tracks total in-game days played.
+• Track Season (ON/OFF): Auto-rotates Spring / Summer / Autumn / Winter.
+• Track Year / Year / Era / Days Per Year: B.C. & B.C.E. count down (1 B.C. -> 1 A.D.); A.D. & C.E. count up.
+• Era Lock (ON/OFF): Adds a ~10-token tech/atmosphere rule matching your Year & Era.
+• Track Events (ON/OFF): Turn ON to auto-create 📅 Event Calendar (also catches events skipped during /advance!).
+
+=== BOND SETTINGS & PER-NPC OVERRIDES ===
+• Auto-Track Stats (ON/OFF): Gentle +1/-1 nudges with Playful, Sarcasm, and Negation filters.
+• Recent Turns: How many turns back to check if an NPC is in the scene.
+• Characters Format: Name (Nick1, Nick2) | Day Met: 1  (Keep old name in brackets if renamed later!)
+• Per-NPC OFF: Set any stat to OFF on a specific NPC's Bond card to disable it for just that character.
+
+=== WHAT EACH STAT DOES ===
+• Hostility: Active coldness, anger, or cruelty right now.
+• Grudge: Unforgiven past wounds (can stay high even when Hostility cools).
+• Tension: Charged silence, electric friction, hyper-awareness.
+• Trust: Feeling safe; dropping guard; believing you will not betray them.
+• Respect: Valuing your nerve/spine as an equal (even as enemies).
+• Familiarity: Knowing your habits, tells, and daily routines.
+• Yearning: Unspoken longing & pull.
+• Affection: Open warmth, gentleness, and comfort.
+• Devotion: Loyalty above pride, duty, or survival.
+• Backbone (Anti-Yes-Man): 75%+ = says "no" even if caring; 40–74% = balanced; <40% = yields easily.`;
+
+const DEFAULT_EVENT_CAL = `Auto-Clear Past Events: ON
+=== EVENTS ===`;
+
+const EVENT_CAL_GUIDE = `=== HOW TO ADD EVENTS (Put under === EVENTS === in Entry) ===
+• Whole-Day Event (One-Time): Day 8 | Avner's Birthday
+• Timed Event (Clock): Day 5 @ 8:00 PM | Date night with Ilan
+• Timed Event (Phase): Day 6 @ Pre-Dawn | Glowing tide pool
+• Recurring Event: Every 7d | Supply boat checks shore
+• Recurring + Time + Start Day: Every 14d from Day 3 @ Dusk | Full moon ritual
+• Yearly Event: Every 1y | Winter Solstice
+
+=== AVAILABLE PHASES FOR "@ Phase" ===
+• Late Night (12:00–2:59 AM), Pre-Dawn (3:00–4:59 AM), Dawn (5:00–6:59 AM)
+• Morning (7:00–11:29 AM), Midday (11:30 AM–1:29 PM), Afternoon (1:30–4:59 PM)
+• Dusk (5:00–6:59 PM), Evening (7:00–8:59 PM), Night (9:00–11:59 PM)
+
+=== SETTINGS ===
+• Auto-Clear Past Events (ON/OFF): Automatically deletes finished one-time events the day after.
+• Multi-Day Skips: Events missed during an /advance jump are automatically caught for the AI.
+• Cost: 0 tokens on quiet days; the AI only sees upcoming (tomorrow) and today's active events!`;
+
+const STAT_NAMES = [
+  "Hostility", "Grudge", "Tension",
+  "Trust", "Respect", "Familiarity",
+  "Yearning", "Affection", "Devotion",
+  "Backbone"
+];
+
+function escapeRx(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getOrCreateConfig() {
+  if (!Array.isArray(storyCards)) return null;
+  let cfg = storyCards.find((c) => c && c.keys === BOND_CONFIG_KEY);
+  if (!cfg && typeof addStoryCard === "function") {
+    addStoryCard(BOND_CONFIG_KEY, DEFAULT_BOND_CONFIG, "Config");
+    cfg = storyCards.find((c) => c && c.keys === BOND_CONFIG_KEY);
+    if (cfg) cfg.title = "⚙️ Time & Bond Config";
+  }
+  if (cfg) {
+    if (cfg.title === "⚙️ Bond Config") cfg.title = "⚙️ Time & Bond Config";
+    if (!cfg.description) cfg.description = BOND_CONFIG_GUIDE;
+  }
+  return cfg || null;
+}
+
+function getOrCreateEventCal(createIfMissing) {
+  if (!Array.isArray(storyCards)) return null;
+  let cal = storyCards.find((c) => c && c.keys === EVENT_CAL_KEY);
+  if (!cal && createIfMissing && typeof addStoryCard === "function") {
+    addStoryCard(EVENT_CAL_KEY, DEFAULT_EVENT_CAL, "Calendar");
+    cal = storyCards.find((c) => c && c.keys === EVENT_CAL_KEY);
+    if (cal) cal.title = "📅 Event Calendar";
+  }
+  if (cal && !cal.description) {
+    cal.description = EVENT_CAL_GUIDE;
+  }
+  return cal || null;
+}
+
+function parseTimeToMins(str) {
+  if (!str) return null;
+  const s = String(str).trim().toLowerCase();
+  const phaseMap = {
+    "late night": 60, "late-night": 60, latenight: 60, midnight: 0,
+    "pre-dawn": 240, "pre dawn": 240, predawn: 240,
+    dawn: 360,
+    morning: 480,
+    midday: 720, noon: 720,
+    afternoon: 870,
+    dusk: 1050,
+    evening: 1170,
+    night: 1290
+  };
+  if (phaseMap[s] !== undefined) return phaseMap[s];
+  const m = s.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!m) return null;
+  let hr = parseInt(m[1], 10);
+  const min = m[2] ? parseInt(m[2], 10) : 0;
+  const ampm = m[3] ? m[3].toLowerCase() : null;
+  if (ampm === "pm" && hr < 12) hr += 12;
+  if (ampm === "am" && hr === 12) hr = 0;
+  if (hr < 0 || hr > 23 || min < 0 || min > 59) return null;
+  return hr * 60 + min;
+}
+
+function formatMins(mins, is24h) {
+  const m = ((mins % 1440) + 1440) % 1440;
+  const hr24 = Math.floor(m / 60);
+  const min = m % 60;
+  const mm = min < 10 ? "0" + min : "" + min;
+  if (is24h) {
+    const hh = hr24 < 10 ? "0" + hr24 : "" + hr24;
+    return `${hh}:${mm}`;
+  }
+  const ampm = hr24 >= 12 ? "PM" : "AM";
+  const hr12 = hr24 % 12 === 0 ? 12 : hr24 % 12;
+  return `${hr12}:${mm} ${ampm}`;
+}
+
+function getPhaseFromMins(mins) {
+  const m = ((mins % 1440) + 1440) % 1440;
+  if (m < 180) return "Late Night";
+  if (m < 300) return "Pre-Dawn";
+  if (m < 420) return "Dawn";
+  if (m < 690) return "Morning";
+  if (m < 810) return "Midday";
+  if (m < 1020) return "Afternoon";
+  if (m < 1140) return "Dusk";
+  if (m < 1260) return "Evening";
+  return "Night";
+}
+
+function formatConfigTime(cfg) {
+  return (cfg.timeStyle === "phase")
+    ? getPhaseFromMins(cfg.timeMins)
+    : formatMins(cfg.timeMins, cfg.is24h);
+}
+
+function syncExactMins(cfg) {
+  if (typeof state === "object" && state) {
+    if (
+      typeof state.tbLastCardTime === "string" &&
+      cfg.timeRaw.toLowerCase() === state.tbLastCardTime.toLowerCase() &&
+      typeof state.tbExactMins === "number"
+    ) {
+      cfg.timeMins = state.tbExactMins;
+    } else {
+      state.tbExactMins = cfg.timeMins;
+    }
+  }
+  return cfg.timeMins;
+}
+
+function saveTimeState(cfgCard, cfg) {
+  const formatted = formatConfigTime(cfg);
+  setConfigField(cfgCard, "Time", formatted);
+  if (typeof state === "object" && state) {
+    state.tbExactMins = cfg.timeMins;
+    state.tbLastCardTime = formatted;
+  }
+}
+
+function formatPopup(cfg, prefix) {
+  const parts = [`Day ${cfg.day}`];
+  if (cfg.trackYear) parts.push(`${cfg.year}${cfg.era ? " " + cfg.era : ""}`);
+  if (cfg.trackTime) {
+    const phase = getPhaseFromMins(cfg.timeMins);
+    parts.push(cfg.timeStyle === "phase" ? phase : `${formatMins(cfg.timeMins, cfg.is24h)} (${phase})`);
+  }
+  return `${prefix || "⏰"} ${parts.join(" • ")}`;
+}
+
+function parseConfig(cfg) {
+  const entry = (cfg && typeof cfg.entry === "string") ? cfg.entry : "";
+  const getVal = (key, def) => {
+    const m = entry.match(new RegExp(`^${escapeRx(key)}\\s*:\\s*([^\\n]+)`, "im"));
+    return m ? m[1].trim() : def;
+  };
+  const isOn = (key, defVal) => getVal(key, defVal).toUpperCase() === "ON";
+
+  const timeRaw = getVal("Time", "8:00 AM");
+  const parsedMins = parseTimeToMins(timeRaw);
+  const timeMins = parsedMins !== null ? parsedMins : 480;
+
+  const wakeParsed = parseTimeToMins(getVal("Wake Time", "7:00 AM"));
+  const wakeMins = wakeParsed !== null ? wakeParsed : 420;
+
+  const enabledStats = {};
+  for (const s of STAT_NAMES) {
+    const defSwitch = (s === "Yearning" || s === "Affection" || s === "Devotion") ? "OFF" : "ON";
+    enabledStats[s] = isOn(s, defSwitch);
+  }
+
+  const day = Math.max(1, parseInt(getVal("Day", "1"), 10) || 1);
+  const chars = [];
+  const charSection = entry.split(/===\s*CHARACTERS TO TRACK\s*===/i)[1] || "";
+  for (const rawLine of charSection.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("(") || line.startsWith("=")) continue;
+    const parts = line.split("|");
+    const namePart = (parts[0] || "").trim();
+    const dayMetMatch = (parts[1] || "").match(/Day Met\s*:\s*(\d+)/i);
+    const dayMet = dayMetMatch ? Math.max(1, parseInt(dayMetMatch[1], 10) || 1) : day;
+
+    const nickMatch = namePart.match(/^([^(]+)\(([^)]*)\)/);
+    const mainName = (nickMatch ? nickMatch[1] : namePart).trim();
+    const aliases = [];
+    if (mainName) aliases.push(mainName);
+    if (nickMatch && nickMatch[2]) {
+      for (const n of nickMatch[2].split(",")) {
+        if (n.trim()) aliases.push(n.trim());
+      }
+    }
+    if (mainName && aliases.length > 0) chars.push({ name: mainName, aliases, dayMet });
+  }
+
+  return {
+    trackTime: isOn("Track Time", "ON"),
+    timeStyle: getVal("Time Style", "Clock").toLowerCase(),
+    is24h: getVal("Clock Format", "12h").toLowerCase().includes("24"),
+    minsPerTurn: Math.max(0, parseInt(getVal("Minutes Per Turn", "2"), 10) || 0),
+    timePopup: isOn("Time Popup", "ON"),
+    skipRecap: getVal("Skip Recap", "OFF").toLowerCase(),
+    timeRaw,
+    timeMins,
+    wakeMins,
+    day,
+    autoDays: isOn("Auto-Count Days", "ON"),
+    trackSeason: isOn("Track Season", "OFF"),
+    trackYear: isOn("Track Year", "OFF"),
+    year: Math.max(1, parseInt(getVal("Year", "1000"), 10) || 1000),
+    era: getVal("Era", "B.C."),
+    eraLock: isOn("Era Lock", "OFF"),
+    dpy: Math.max(1, parseInt(getVal("Days Per Year", "365"), 10) || 365),
+    trackEvents: isOn("Track Events", "OFF"),
+    autoStats: isOn("Auto-Track Stats", "ON"),
+    lookback: Math.max(1, parseInt(getVal("Recent Turns", "3"), 10) || 3),
+    enabledStats,
+    chars
+  };
+}
+
+function setConfigField(cfgCard, key, val) {
+  if (!cfgCard || typeof cfgCard.entry !== "string") return;
+  const rx = new RegExp(`^(${escapeRx(key)}\\s*:\\s*)[^\\n]*`, "im");
+  if (rx.test(cfgCard.entry)) {
+    cfgCard.entry = cfgCard.entry.replace(rx, `$1${val}`);
+  }
+}
+
+function applyDayAndYearRollover(cfgCard, cfg, addDays) {
+  if (!addDays || addDays <= 0) return;
+  const oldYearIdx = Math.floor((cfg.day - 1) / cfg.dpy);
+  cfg.day += addDays;
+  setConfigField(cfgCard, "Day", cfg.day);
+
+  if (cfg.trackYear) {
+    const newYearIdx = Math.floor((cfg.day - 1) / cfg.dpy);
+    const deltaYears = newYearIdx - oldYearIdx;
+    for (let i = 0; i < deltaYears; i++) {
+      if (/^B\.?C\.?E?\.?$/i.test(cfg.era)) {
+        if (cfg.year > 1) cfg.year -= 1;
+        else {
+          cfg.year = 1;
+          cfg.era = /E/i.test(cfg.era) ? "C.E." : "A.D.";
+        }
+      } else {
+        cfg.year += 1;
+      }
+    }
+    if (deltaYears > 0) {
+      setConfigField(cfgCard, "Year", cfg.year);
+      setConfigField(cfgCard, "Era", cfg.era);
+    }
+  }
+}
+
+function getOrCreateNpcBondCard(charObj) {
+  if (!Array.isArray(storyCards)) return null;
+  const toSlug = (n) => n.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const mainKey = "bond_card_" + (toSlug(charObj.name) || "npc");
+
+  let card = storyCards.find((c) => c && c.keys === mainKey);
+  if (!card) {
+    for (const alias of charObj.aliases) {
+      const altKey = "bond_card_" + toSlug(alias);
+      card = storyCards.find((c) => c && c.keys === altKey);
+      if (card) {
+        card.keys = mainKey;
+        card.title = `💞 Bond: ${charObj.name}`;
+        break;
+      }
+    }
+  }
+
+  if (!card && typeof addStoryCard === "function") {
+    const lines = [`Day Met: ${charObj.dayMet}`, `Days Known: 1`];
+    for (const s of STAT_NAMES) lines.push(`${s}: ${s === "Backbone" ? "70%" : "0%"}`);
+    addStoryCard(mainKey, lines.join("\n"), "Bond");
+    card = storyCards.find((c) => c && c.keys === mainKey);
+    if (card) card.title = `💞 Bond: ${charObj.name}`;
+  }
+  return card || null;
+}
+
+function syncDaysKnownOnCard(card, daysKnown) {
+  if (!card || typeof card.entry !== "string") return;
+  if (/^Days Known\s*:/im.test(card.entry)) {
+    card.entry = card.entry.replace(/^(Days Known\s*:\s*)\d+/im, `$1${daysKnown}`);
+  } else if (/^Day Met\s*:/im.test(card.entry)) {
+    card.entry = card.entry.replace(/^(Day Met\s*:\s*\d+)/im, `$1\nDays Known: ${daysKnown}`);
+  } else {
+    card.entry = `Days Known: ${daysKnown}\n` + card.entry;
+  }
+}
+
+function readNpcStats(card) {
+  const stats = { dayMet: 1, _off: {} };
+  const txt = (card && typeof card.entry === "string") ? card.entry : "";
+  const dm = txt.match(/^Day Met\s*:\s*(\d+)/im);
+  if (dm) stats.dayMet = Math.max(1, parseInt(dm[1], 10) || 1);
+
+  for (const s of STAT_NAMES) {
+    if (new RegExp(`^${s}\\s*:\\s*OFF\\b`, "im").test(txt)) {
+      stats._off[s] = true;
+      stats[s] = 0;
+    } else {
+      const m = txt.match(new RegExp(`^${s}\\s*:\\s*(\\d+)`, "im"));
+      const val = m ? parseInt(m[1], 10) : 0;
+      stats[s] = Math.min(100, Math.max(0, isNaN(val) ? 0 : val));
+    }
+  }
+  return stats;
+}
+
+function isStatActive(cfg, npcStats, statName) {
+  return Boolean(
+    cfg && cfg.enabledStats && cfg.enabledStats[statName] &&
+    !(npcStats && npcStats._off && npcStats._off[statName])
+  );
+}
+
+function writeNpcStat(card, statName, newVal) {
+  if (!card) return;
+  const entry = typeof card.entry === "string" ? card.entry : "";
+  if (new RegExp(`^${statName}\\s*:\\s*OFF\\b`, "im").test(entry)) return;
+  const clamped = Math.min(100, Math.max(0, newVal));
+  const rx = new RegExp(`^(${statName}\\s*:\\s*)\\d+%?`, "im");
+  if (rx.test(entry)) card.entry = entry.replace(rx, `$1${clamped}%`);
+  else card.entry = (entry ? entry + "\n" : "") + `${statName}: ${clamped}%`;
+}
+
+function isCharInRecentTurns(charObj, lookback, extraText) {
+  const safeHist = Array.isArray(history) ? history : [];
+  const count = Math.max(1, lookback || 3);
+  const recent = safeHist.slice(-count).map((h) => (h && h.text) || "").join(" ") + " " + (extraText || "");
+  return charObj.aliases.some((a) => new RegExp(`\\b${escapeRx(a)}\\b`, "i").test(recent));
+}
+
+function getSeason(day, dpy) {
+  const pct = ((day - 1) % dpy) / dpy;
+  if (pct < 0.25) return "Spring";
+  if (pct < 0.5) return "Summer";
+  if (pct < 0.75) return "Autumn";
+  return "Winter";
+}
+
+function getEraLockCue(year, era) {
+  if (/^B\.?C\.?E?\.?$/i.test(era)) {
+    return "Antiquity: pre-modern tools, oil/firelight, zero modern tech or slang.";
+  }
+  if (year < 1800) return "Historical era: pre-industrial world, parchment, candlelight.";
+  if (year < 1950) return "Early-modern era; period-accurate technology only.";
+  if (year <= 2030) return "Modern contemporary setting.";
+  return "Futuristic era: advanced technology and sci-fi worldbuilding.";
+}
+
+function evaluateEvents(calCard, cfg) {
+  if (!calCard || typeof calCard.entry !== "string") return [];
+  const autoClear = !/^Auto-Clear Past Events\s*:\s*OFF/im.test(calCard.entry);
+  const lines = calCard.entry.split("\n");
+  const keptLines = [];
+  const cues = [];
+  let changed = false;
+  let inEvents = false;
+
+  const phaseOrder = {
+    "late night": 0, "late-night": 0, latenight: 0, midnight: 0,
+    "pre-dawn": 180, "pre dawn": 180, predawn: 180,
+    dawn: 300,
+    morning: 420,
+    midday: 690, noon: 690,
+    afternoon: 810,
+    dusk: 1020,
+    evening: 1140,
+    night: 1260
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (/^===\s*EVENTS\s*===/i.test(line)) {
+      inEvents = true;
+      keptLines.push(rawLine);
+      continue;
+    }
+    if (!inEvents || !line || line.startsWith("(")) {
+      keptLines.push(rawLine);
+      continue;
+    }
+
+    const pipeParts = line.split("|");
+    if (pipeParts.length < 2) {
+      keptLines.push(rawLine);
+      continue;
+    }
+    const left = pipeParts[0].trim();
+    const evName = pipeParts.slice(1).join("|").trim();
+    const atParts = left.split("@");
+    const datePart = atParts[0].trim();
+    const timePart = atParts[1] ? atParts[1].trim() : "";
+
+    let isToday = false;
+    let isTomorrow = false;
+    let isPastOnce = false;
+
+    const onceM = datePart.match(/^Day\s+(\d+)$/i);
+    const recM = datePart.match(/^Every\s+(\d+)\s*(d|day|days|w|week|weeks|y|yr|yrs|year|years)(?:\s+from\s+Day\s+(\d+))?$/i);
+
+    if (onceM) {
+      const targetDay = parseInt(onceM[1], 10);
+      if (cfg.day === targetDay) isToday = true;
+      else if (cfg.day + 1 === targetDay) isTomorrow = true;
+      else if (cfg.day > targetDay) isPastOnce = true;
+    } else if (recM) {
+      const n = Math.max(1, parseInt(recM[1], 10));
+      const u = recM[2].toLowerCase();
+      const mult = u.startsWith("y") ? cfg.dpy : (u.startsWith("w") ? 7 : 1);
+      const interval = n * mult;
+      const startDay = recM[3] ? Math.max(1, parseInt(recM[3], 10)) : 1;
+      if (cfg.day >= startDay && (cfg.day - startDay) % interval === 0) isToday = true;
+      if (cfg.day + 1 >= startDay && (cfg.day + 1 - startDay) % interval === 0) isTomorrow = true;
+    }
+
+    if (isPastOnce && autoClear) {
+      changed = true;
+      continue;
+    }
+    keptLines.push(rawLine);
+
+    if (isTomorrow) {
+      cues.push(`[UPCOMING TOMORROW: ${evName}${timePart ? ` @ ${timePart}` : ""}]`);
+    } else if (isToday) {
+      if (!timePart || !cfg.trackTime) {
+        cues.push(`[EVENT ALL DAY TODAY: ${evName}]`);
+      } else {
+        const tpLower = timePart.toLowerCase();
+        if (phaseOrder[tpLower] !== undefined) {
+          const currStart = phaseOrder[getPhaseFromMins(cfg.timeMins).toLowerCase()];
+          const targetStart = phaseOrder[tpLower];
+          if (currStart === targetStart) {
+            cues.push(`[HAPPENING NOW (${timePart}): ${evName}]`);
+          } else if (cfg.timeMins < targetStart) {
+            cues.push(`[LATER TODAY @ ${timePart}: ${evName}]`);
+          }
+        } else {
+          const targetMins = parseTimeToMins(timePart);
+          if (targetMins === null) {
+            cues.push(`[EVENT TODAY: ${evName}]`);
+          } else if (cfg.timeMins < targetMins) {
+            cues.push(`[LATER TODAY @ ${timePart}: ${evName}]`);
+          } else if (cfg.timeMins <= targetMins + 180) {
+            cues.push(`[HAPPENING NOW (${timePart}): ${evName}]`);
+          }
+        }
+      }
+    }
+  }
+
+  if (changed) calCard.entry = keptLines.join("\n");
+  return cues;
+}
+
+function getSkippedEvents(calCard, cfg, oldDay, newDay) {
+  if (!calCard || typeof calCard.entry !== "string" || newDay - oldDay <= 1) return [];
+  const lines = calCard.entry.split("\n");
+  const missed = [];
+  let inEvents = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (/^===\s*EVENTS\s*===/i.test(line)) { inEvents = true; continue; }
+    if (!inEvents || !line || line.startsWith("(")) continue;
+
+    const pipeParts = line.split("|");
+    if (pipeParts.length < 2) continue;
+    const datePart = pipeParts[0].split("@")[0].trim();
+    const evName = pipeParts.slice(1).join("|").trim();
+
+    const onceM = datePart.match(/^Day\s+(\d+)$/i);
+    const recM = datePart.match(/^Every\s+(\d+)\s*(d|day|days|w|week|weeks|y|yr|yrs|year|years)(?:\s+from\s+Day\s+(\d+))?$/i);
+
+    if (onceM) {
+      const targetDay = parseInt(onceM[1], 10);
+      if (targetDay > oldDay && targetDay < newDay) {
+        missed.push(`Day ${targetDay}: ${evName}`);
+      }
+    } else if (recM) {
+      const n = Math.max(1, parseInt(recM[1], 10));
+      const u = recM[2].toLowerCase();
+      const mult = u.startsWith("y") ? cfg.dpy : (u.startsWith("w") ? 7 : 1);
+      const interval = n * mult;
+      const startDay = recM[3] ? Math.max(1, parseInt(recM[3], 10)) : 1;
+
+      let hits = 0;
+      const firstCheck = Math.max(startDay, oldDay + 1);
+      if (firstCheck <= newDay - 1) {
+        const rem = (firstCheck - startDay) % interval;
+        const firstHit = rem === 0 ? firstCheck : firstCheck + (interval - rem);
+        if (firstHit <= newDay - 1) {
+          hits = Math.floor((newDay - 1 - firstHit) / interval) + 1;
+        }
+      }
+      if (hits === 1) missed.push(`${evName} (occurred during skip)`);
+      else if (hits > 1) missed.push(`${evName} (occurred ${hits}x during skip)`);
+    }
+    if (missed.length >= 5) break;
+  }
+  return missed;
+}
