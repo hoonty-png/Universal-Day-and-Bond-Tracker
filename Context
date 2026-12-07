@@ -17,8 +17,7 @@ const modifier = (text) => {
         state.tbSkippedEvCache = (cfg.trackEvents && calCard)
           ? getSkippedEvents(calCard, cfg, state.tbSkipOldDay || cfg.day, state.tbSkipNewDay || cfg.day)
           : [];
-        if (cfg.timePopup && state.tbMsg) state.message = state.tbMsg;
-        else delete state.message;
+        setBondPopup((cfg.timePopup && state.tbMsg) ? state.tbMsg : "");
         state.tbMsg = "";
       } else if (typeof state.tbLastHistLen !== "number") {
         state.tbLastHistLen = safeHist.length;
@@ -28,7 +27,7 @@ const modifier = (text) => {
         if (cfg.trackTime && cfg.timeRaw.toLowerCase() !== formatConfigTime(cfg).toLowerCase()) {
           saveTimeState(cfgCard, cfg);
         }
-        delete state.message;
+        setBondPopup("");
       } else if (safeHist.length > state.tbLastHistLen) {
         state.tbLastHistLen = safeHist.length;
         state.tbSkipKind = "";
@@ -40,13 +39,12 @@ const modifier = (text) => {
           cfg.timeMins = total % 1440;
           saveTimeState(cfgCard, cfg);
           if (cfg.autoDays && addDays > 0) applyDayAndYearRollover(cfgCard, cfg, addDays);
-          if (cfg.timePopup) state.message = formatPopup(cfg, "⏰");
-          else delete state.message;
+          setBondPopup(cfg.timePopup ? formatPopup(cfg, "⏰") : "");
         } else {
           if (cfg.trackTime && cfg.timeRaw.toLowerCase() !== formatConfigTime(cfg).toLowerCase()) {
             saveTimeState(cfgCard, cfg);
           }
-          delete state.message;
+          setBondPopup("");
         }
       } else {
         if (safeHist.length < state.tbLastHistLen) {
@@ -55,7 +53,7 @@ const modifier = (text) => {
           state.tbSkipRecapLabel = "";
           state.tbSkippedEvCache = [];
         }
-        delete state.message;
+        setBondPopup("");
       }
     }
 
@@ -86,30 +84,42 @@ const modifier = (text) => {
 
       const activePairs = [];
       for (const s of STAT_NAMES) {
-        if (isStatActive(cfg, st, s)) activePairs.push(`${s} ${st[s]}%`);
+        if (isStatActive(cfg, st, s) && (st[s] > 0 || s === "Backbone")) {
+          activePairs.push(`${s} ${st[s]}%`);
+        }
       }
 
       const cues = [];
       if (st.Hostility >= 50 && (st.Affection >= 40 || st.Yearning >= 40)) {
-        cues.push("torn between bitter hatred and undeniable longing");
+        cues.push("Torn between bitter hatred and undeniable longing.");
       } else if (st.Trust >= 50 && st.Grudge >= 50) {
-        cues.push("trusts you in a crisis yet refuses to forgive old wounds");
+        cues.push("Trusts you in a crisis yet refuses to forgive old wounds.");
       } else if (st.Familiarity >= 50 && st.Grudge >= 50) {
-        cues.push("deeply familiar yet poisoned by an old grudge");
+        cues.push("Deeply familiar yet poisoned by an old grudge.");
       } else if (st.Tension >= 50 && st.Yearning >= 40) {
-        cues.push("electric friction hiding secret yearning");
+        cues.push("Electric friction hiding secret yearning.");
       } else if (st.Hostility >= 50 && st.Respect >= 50) {
-        cues.push("bitter enemies who fiercely respect each other's nerve");
+        cues.push("Bitter enemies who fiercely respect each other's nerve.");
       } else if (st.Devotion >= 60) {
-        cues.push("fiercely devoted; puts you above pride or safety");
+        cues.push("Fiercely devoted; puts you above pride or safety.");
       } else if (st.Affection >= 50 && st.Trust >= 50) {
-        cues.push("hard-won tenderness and mutual trust");
+        cues.push("Hard-won tenderness and mutual trust.");
+      } else if (st.Trust >= 50 && st.Familiarity >= 50) {
+        cues.push("Easy familiarity and steady mutual trust.");
+      } else if (st.Trust >= 50) {
+        cues.push("Steady trust; drops their guard around you.");
       } else if (st.Respect >= 50 && st.Affection < 30) {
-        cues.push("deeply respects you without warmth or romance");
+        cues.push("Deeply respects you without warmth or romance.");
       } else if (st.Hostility >= 50 && st.Trust <= 20) {
-        cues.push("cold hostility and zero trust");
+        cues.push("Cold hostility and zero trust.");
+      } else if (st.Tension >= 50) {
+        cues.push("Charged, hyper-aware tension.");
+      } else if (st.Familiarity >= 50) {
+        cues.push("Well-acquainted; knows your habits and tells.");
+      } else if (st.Hostility < 25 && st.Grudge < 25 && st.Tension < 25) {
+        cues.push("Neutral, still getting a read on each other.");
       } else {
-        cues.push("guarded, testing each other");
+        cues.push("Guarded, testing each other.");
       }
 
       if (isStatActive(cfg, st, "Backbone")) {
@@ -119,8 +129,9 @@ const modifier = (text) => {
       }
 
       if (activePairs.length > 0 || cues.length > 0) {
+        const statsStr = activePairs.length > 0 ? `${activePairs.join(", ")} → ` : "";
         bondCues.push(
-          `[BOND ${ch.name} (${daysKnown}d known): ${activePairs.join(", ")} → ${cues.join(" ")}]`
+          `[BOND ${ch.name} (${daysKnown}d known): ${statsStr}${cues.join(" ")}]`
         );
       }
     }
@@ -146,7 +157,11 @@ const modifier = (text) => {
     const rawSplit = (typeof info === "object" && info && typeof info.memoryLength === "number")
       ? info.memoryLength
       : 0;
-    const splitAt = Math.min(Math.max(0, rawSplit), text.length);
+    let splitAt = Math.min(Math.max(0, rawSplit), text.length);
+    if (splitAt > 0 && splitAt < text.length && text[splitAt - 1] !== "\n") {
+      const nextNl = text.indexOf("\n", splitAt);
+      if (nextNl !== -1 && nextNl - splitAt < 150) splitAt = nextNl + 1;
+    }
     text = text.slice(0, splitAt) + block + text.slice(splitAt);
   } catch (e) {
     // Fail silently
