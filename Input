@@ -12,6 +12,13 @@ const modifier = (text) => {
       /\/advance\s+(\d+)\s*(y|yr|yrs|year|years|w|week|weeks|d|day|days|h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/i
     );
 
+    const phasePattern = "late\\s*-?\\s*night|latenight|midnight|pre\\s*-?\\s*dawn|predawn|dawn|morning|midday|noon|afternoon|dusk|evening|night";
+    const advPhaseRx = new RegExp(
+      `\\/advance\\s+(?:(?:from\\s+(?:${phasePattern})\\s+)?(?:to|until)\\s+)?(${phasePattern})\\b`,
+      "i"
+    );
+    const advPhaseMatch = !advMatch ? text.match(advPhaseRx) : null;
+
     if (sleepMatch) {
       const oldDay = cfg.day;
       const prevMins = cfg.timeMins;
@@ -93,6 +100,53 @@ const modifier = (text) => {
         if (state.tbMsg) state.message = state.tbMsg;
       }
       return { text: `\nTime passes (${amt} ${advMatch[2]} later).\n` };
+    }
+
+    if (advPhaseMatch) {
+      const oldDay = cfg.day;
+      const rawPhase = advPhaseMatch[1].trim().toLowerCase().replace(/\s*-\s*/g, "-").replace(/\s+/g, " ");
+      const targetMins = parseTimeToMins(rawPhase);
+
+      if (targetMins !== null) {
+        const currPhase = getPhaseFromMins(cfg.timeMins).toLowerCase();
+        const targetPhase = getPhaseFromMins(targetMins).toLowerCase();
+        const isClockKeyword = (rawPhase === "midnight" || rawPhase === "noon");
+        const samePhase = !isClockKeyword && currPhase === targetPhase;
+
+        const addDays = (samePhase || targetMins <= cfg.timeMins) ? 1 : 0;
+        const deltaMins = addDays > 0
+          ? (1440 - cfg.timeMins) + targetMins
+          : targetMins - cfg.timeMins;
+
+        cfg.timeMins = targetMins;
+        saveTimeState(cfgCard, cfg);
+
+        if (cfg.autoDays && addDays > 0) {
+          applyDayAndYearRollover(cfgCard, cfg, addDays);
+        }
+
+        let skipKind = "";
+        if (addDays >= 1) skipKind = "days";
+        else if (deltaMins >= 240) skipKind = "short";
+
+        const targetLabel = rawPhase === "midnight"
+          ? "Midnight"
+          : rawPhase === "noon"
+            ? "Noon"
+            : getPhaseFromMins(targetMins);
+
+        if (typeof state === "object" && state) {
+          state.tbCmdHandled = true;
+          state.tbSkipKind = skipKind;
+          state.tbSkipRecapLabel = skipKind ? `to ${targetLabel}` : "";
+          state.tbSkipOldDay = oldDay;
+          state.tbSkipNewDay = cfg.day;
+          state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
+          if (state.tbMsg) state.message = state.tbMsg;
+        }
+        const dayNote = addDays > 0 ? " the next day" : "";
+        return { text: `\nTime passes until ${targetLabel.toLowerCase()}${dayNote}.\n` };
+      }
     }
   } catch (e) {
     // Fail silently
