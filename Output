@@ -10,6 +10,15 @@ const modifier = (text) => {
     const lastInput = safeHist.length
       ? ((safeHist[safeHist.length - 1] && safeHist[safeHist.length - 1].text) || "")
       : "";
+
+    if (typeof state === "object" && state) {
+      if (state.tbLastStatHistLen === safeHist.length && state.tbLastStatInput === lastInput) {
+        return { text };
+      }
+      state.tbLastStatHistLen = safeHist.length;
+      state.tbLastStatInput = lastInput;
+    }
+
     const sentences = (lastInput + "\n" + text)
       .split(/[.!?\n]+/)
       .map((s) => s.trim().toLowerCase())
@@ -21,26 +30,40 @@ const modifier = (text) => {
 
     const rules = [
       { stat: "Hostility", rx: /\b(hate|hatred|snarl|snarled|venom|cursed|cruel|cruelty|despise|contempt|threaten|threatened|spat)\b/, delta: 1, blockPlayful: true },
+      { stat: "Hostility", rx: /\b(apologized|forgave|forgiven|made peace|softened toward|lowered (?:his|her|their) guard)\b/, delta: -1, blockSarcasm: true },
       { stat: "Grudge", rx: /\b(betray|betrayed|betrayal|traitor|never forgive|refuse to forgive|resent|resentment|old wound)\b/, delta: 1, blockPlayful: true },
+      { stat: "Grudge", rx: /\b(forgave|forgiven|let go of the past|buried the hatchet)\b/, delta: -1, blockNeg: true, blockSarcasm: true },
       { stat: "Tension", rx: /\b(glare|glared|met (?:his|her|their) gaze|sharp silence|held (?:his|her|their) breath|pulse quickened|standing too close)\b/, delta: 1 },
-      { stat: "Trust", rx: /\b(told the truth|honestly|protect|protected|shielded|kept (?:his|her|their) promise|trusted|trust you)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
-      { stat: "Respect", rx: /\b(defied|steel spine|unflinching|admired|earned respect|stood (?:your|his|her) ground|nerve)\b/, delta: 1, blockNeg: true },
+      { stat: "Trust", rx: /\b(told the truth|honestly|protect|protected|shielded|kept (?:his|her|their) promise|trusted|trust you|trust (?:him|her|them))\b/, delta: 1, blockNeg: true, blockSarcasm: true },
+      { stat: "Respect", rx: /\b(defied|steel spine|unflinching|admired|earned respect|stood (?:your|his|her|their) ground|nerve)\b/, delta: 1, blockNeg: true },
       { stat: "Familiarity", rx: /\b(out of habit|familiar routine|quietly beside|remembered how|banter|playful|playfully)\b/, delta: 1 },
       { stat: "Yearning", rx: /\b(ached|longing|lingered|yearn|yearned|stared too long|brushed against|desired)\b/, delta: 1, blockSarcasm: true },
-      { stat: "Affection", rx: /\b(gently|warmly|softly|gentle touch|tenderly|comforted|fondness|affection)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
+      { stat: "Affection", rx: /\b(warmly|gentle touch|touched gently|smiled softly|tenderly|comforted|fondness|affection)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
       { stat: "Devotion", rx: /\b(chose you|stay with you|swore a vow|devoted|sacrificed|above all else)\b/, delta: 1, blockNeg: true, blockSarcasm: true },
       { stat: "Backbone", rx: /\b(refused|insisted|stood firm|held (?:his|her|their) ground|said no|would not yield)\b/, delta: 1 },
       { stat: "Backbone", rx: /\b(obeyed|yielded|submitted|begged|pleaded|caved in)\b/, delta: -1 }
     ];
 
-    for (const ch of cfg.chars) {
-      if (!isCharInRecentTurns(ch, 1, text)) continue;
+    const activeChars = cfg.chars.filter((ch) => isCharInRecentTurns(ch, 1, text));
+    const multiNpcScene = activeChars.length > 1;
+
+    for (const ch of activeChars) {
       const npcCard = getOrCreateNpcBondCard(ch);
       if (!npcCard) continue;
       const st = readNpcStats(npcCard);
       const changedThisTurn = {};
+      const chRx = new RegExp(`\\b(${ch.aliases.map(escapeRx).join("|")})\\b`, "i");
 
       for (const sent of sentences) {
+        if (multiNpcScene) {
+          const mentionsThis = chRx.test(sent);
+          const mentionsOther = activeChars.some((other) =>
+            other.name !== ch.name &&
+            new RegExp(`\\b(${other.aliases.map(escapeRx).join("|")})\\b`, "i").test(sent)
+          );
+          if (mentionsOther && !mentionsThis) continue;
+        }
+
         const isPlayful = playfulRx.test(sent);
         const isSarcastic = sarcasticRx.test(sent);
         const hasNeg = negRx.test(sent);
