@@ -19,6 +19,14 @@ const modifier = (text) => {
     );
     const advPhaseMatch = !advMatch ? text.match(advPhaseRx) : null;
 
+    const buildCmdText = (summary, matchStr) => {
+      const lines = text.trim().split("\n");
+      const idx = lines.findIndex((l) => l.includes(matchStr));
+      if (idx !== -1) lines[idx] = summary;
+      else lines[0] = summary;
+      return `\n${lines.join("\n").trim()}\n`;
+    };
+
     if (sleepMatch) {
       const oldDay = cfg.day;
       const prevMins = cfg.timeMins;
@@ -34,10 +42,9 @@ const modifier = (text) => {
         state.tbSkipOldDay = oldDay;
         state.tbSkipNewDay = cfg.day;
         state.tbMsg = cfg.timePopup ? formatPopup(cfg, "🌙") : "";
-        if (state.tbMsg) state.message = state.tbMsg;
       }
       const wakeLabel = getPhaseFromMins(wakeMins).toLowerCase();
-      return { text: `\nYou sleep until ${wakeLabel}.\n` };
+      return { text: buildCmdText(`You sleep until ${wakeLabel}.`, sleepMatch[0]) };
     }
 
     if (timeMatch) {
@@ -53,9 +60,8 @@ const modifier = (text) => {
         state.tbSkipOldDay = cfg.day;
         state.tbSkipNewDay = cfg.day;
         state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
-        if (state.tbMsg) state.message = state.tbMsg;
       }
-      return { text: "\nYou pause for a quiet moment before continuing.\n" };
+      return { text: buildCmdText("You pause for a quiet moment before continuing.", timeMatch[0]) };
     }
 
     if (advMatch) {
@@ -97,9 +103,8 @@ const modifier = (text) => {
         state.tbSkipOldDay = oldDay;
         state.tbSkipNewDay = cfg.day;
         state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
-        if (state.tbMsg) state.message = state.tbMsg;
       }
-      return { text: `\nTime passes (${amt} ${advMatch[2]} later).\n` };
+      return { text: buildCmdText(`Time passes (${amt} ${advMatch[2]} later).`, advMatch[0]) };
     }
 
     if (advPhaseMatch) {
@@ -142,10 +147,9 @@ const modifier = (text) => {
           state.tbSkipOldDay = oldDay;
           state.tbSkipNewDay = cfg.day;
           state.tbMsg = cfg.timePopup ? formatPopup(cfg, "⏰") : "";
-          if (state.tbMsg) state.message = state.tbMsg;
         }
         const dayNote = addDays > 0 ? " the next day" : "";
-        return { text: `\nTime passes until ${targetLabel.toLowerCase()}${dayNote}.\n` };
+        return { text: buildCmdText(`Time passes until ${targetLabel.toLowerCase()}${dayNote}.`, advPhaseMatch[0]) };
       }
     }
   } catch (e) {
